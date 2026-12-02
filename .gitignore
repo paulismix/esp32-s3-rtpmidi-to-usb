@@ -1,0 +1,15 @@
+# PlatformIO
+.pio/
+.vscode/
+
+# credentials (template: .env.example)
+.env
+
+# release artefacts (scripts/release.sh)
+release/
+
+# macOS
+.DS_Store
+
+# Claude Code local settings
+.claude/
