@@ -9,6 +9,9 @@
 //              config.ini, info, back | below the line: format SD card, power off
 //    Info    – details (IP, RSSI, RTP, USB endpoints, battery, SD, ...)
 //    Alarm   – full-screen alert on a red background (Zoom / Ableton / Wi-Fi / battery)
+//    Ready   – green full-screen "ALL CONNECTED"
+//    UpdMenu – firmware update submenu (check now, install, previous version, auto check)
+//    Updating – update / rollback progress
 //
 //  All texts come from lang.h (tr()) → English or Czech, as selected in the menu.
 //
@@ -29,6 +32,7 @@
 #include "storage.h"
 #include "config.h"
 #include "lang.h"
+#include "ota.h"
 
 // splash.png embedded in the firmware (platformio.ini: board_build.embed_files)
 extern const uint8_t splash_png_start[] asm("_binary_splash_png_start");
@@ -95,7 +99,7 @@ static uint32_t regSig[R_COUNT];
 // ------------------------------------------------------------
 //  UI state
 // ------------------------------------------------------------
-enum class Screen : uint8_t { Splash, Main, Menu, Info, Message, Alarm, Ready };
+enum class Screen : uint8_t { Splash, Main, Menu, Info, Message, Alarm, Ready, UpdMenu, Updating };
 static Screen   screen = Screen::Splash;
 static bool     awake = false;
 static uint32_t lastInputMs = 0;
@@ -114,6 +118,10 @@ static int      menuSel = 0;
 static uint32_t formatArmedMs = 0;   // SD format waits for confirmation (second PWR press)
 static bool     menuDirty = true;
 static bool     menuChanged = false;
+static int      updSel = 0;
+static int      updArmed = -1;            // install / rollback waits for the second PWR press
+static uint32_t updArmedMs = 0;
+static uint32_t updSig = 0;               // last drawn state of the update menu / progress screen
 
 // ------------------------------------------------------------
 //  Helpers
@@ -169,7 +177,7 @@ static const char* debugLabel() {
 static void fmtAudio(char* out, size_t n) {
   switch (boardAudioStatus()) {
     case AudioStatus::Ok:       snprintf(out, n, "%s (ES8311 0x%02X)", tr(Str::AUD_OK), boardAudioAddr()); break;
-    case AudioStatus::I2sError: strlcpy(out, tr(Str::AUD_I2S_ERR), n); break;
+    case AudioStatus::I2sError: snprintf(out, n, "%s %u/0x%x", tr(Str::AUD_I2S_ERR), boardAudioErrStage(), boardAudioErr()); break;
     case AudioStatus::NotFound: strlcpy(out, tr(Str::AUD_NOT_FOUND), n); break;
     default:                    strlcpy(out, tr(Str::AUD_NONE), n); break;
   }
@@ -397,18 +405,29 @@ static void drawStatus(LGFX_Sprite& s) {
 static uint32_t sigFooter() {
   uint32_t h = 4;
   h = mix(h, millis() / 1000);
+  h = mix(h, otaInfo().available);
+  h = mixStr(h, otaInfo().latest);
+  h = mix(h, settings.language);
   return h;
 }
 
 static void drawFooter(LGFX_Sprite& s) {
   s.fillScreen(C_BG);
   s.drawFastHLine(0, 0, 240, C_LINE);
-  // only the uptime, centred
+  // the uptime, centred; with an available update: uptime left, "update v3.3" right
   char up[16];
   fmtUptime(up, sizeof(up));
   s.setFont(F_SMALL);
   s.setTextColor(C_DIM);
-  s.drawString(up, 120 - s.textWidth(up) / 2, 7);
+  if (!otaInfo().available || settings.otaMode == OTA_OFF) {
+    s.drawString(up, 120 - s.textWidth(up) / 2, 7);
+    return;
+  }
+  s.drawString(up, 8, 7);
+  char u[32];
+  snprintf(u, sizeof(u), "%s v%s", tr(Str::FOOT_UPDATE), otaInfo().latest);
+  s.setTextColor(C_ACCENT);
+  s.drawString(u, 232 - s.textWidth(u), 7);
 }
 
 typedef uint32_t (*SigFn)();
@@ -434,7 +453,7 @@ static void drawMain(bool force) {
 static const uint16_t TIMEOUTS[] = {15, 30, 60, 120, 300, 600, 0};
 static const uint8_t  BRIGHT[]   = {20, 40, 60, 80, 100};
 // Dangerous items (format, power off) are below the line, under "Back"
-enum MenuItem { M_TIMEOUT, M_BRIGHT, M_BUTTONS, M_ALERT, M_BEEP, M_DEBUG, M_LANG, M_POWER, M_SAVE, M_RELOAD,
+enum MenuItem { M_TIMEOUT, M_BRIGHT, M_BUTTONS, M_ALERT, M_BEEP, M_DEBUG, M_LANG, M_POWER, M_UPDATE, M_SAVE, M_RELOAD,
                 M_INFO, M_BACK, M_FORMAT, M_OFF, M_COUNT };
 static constexpr int MENU_SEPARATOR = M_FORMAT;   // line above this item
 static const uint8_t BEEP_LEVELS[] = {0, 25, 50, 75, 100};
@@ -465,6 +484,7 @@ static void menuValue(int i, char* v, size_t n) {
       strlcpy(v, tr(settings.powerProfile == PWR_BATTERY ? Str::V_BATTERY :
                     settings.powerProfile == PWR_PERFORMANCE ? Str::V_PERF : Str::V_AUTO), n);
       break;
+    case M_UPDATE:  if (otaInfo().available) snprintf(v, n, "v%s!", otaInfo().latest); break;
     case M_FORMAT:  if (formatArmed()) strlcpy(v, tr(Str::V_PWR_AGAIN), n); break;
     default: break;
   }
@@ -472,57 +492,217 @@ static void menuValue(int i, char* v, size_t n) {
 
 static const Str MENU_LABEL[M_COUNT] = {
   Str::M_TIMEOUT, Str::M_BRIGHT, Str::M_BUTTONS, Str::M_ALERT, Str::M_BEEP, Str::M_DEBUG,
-  Str::M_LANG, Str::M_POWER, Str::M_SAVE, Str::M_RELOAD, Str::M_INFO, Str::M_BACK,
+  Str::M_LANG, Str::M_POWER, Str::M_UPDATE, Str::M_SAVE, Str::M_RELOAD, Str::M_INFO, Str::M_BACK,
   Str::M_FORMAT, Str::M_OFF,
 };
 
-static void drawMenu() {
+// A list menu: title bar + scrolling items (label left, value right)
+struct MenuView {
+  const char* title;
+  const char* hint;
+  int  count;
+  int  sel;
+  int  separator;                                // line above this item (-1 = none)
+  void (*label)(int i, char* out, size_t n);
+  void (*value)(int i, char* out, size_t n);
+  bool (*danger)(int i);                         // red item
+};
+
+static void drawMenuView(const MenuView& m) {
   lcd.startWrite();
   // title
   spr.setClipRect(0, 0, 240, 32);
   spr.fillScreen(C_ACCENT);
   spr.setFont(F_TITLE);
   spr.setTextColor(C_BG);
-  spr.drawString(tr(Str::MENU_TITLE), 10, 5);
+  spr.drawString(m.title, 10, 5);
   spr.setFont(F_SMALL);
-  const char* hint = tr(Str::MENU_HINT);
-  spr.drawString(hint, 232 - spr.textWidth(hint), 8);
+  spr.drawString(m.hint, 232 - spr.textWidth(m.hint), 8);
   pushPart(0, 32);
 
   // visible window of items (scrolls with the selection), drawn 4 rows at a time
   // (the sprite is 92 px high → 4 rows of 22 px)
   const int rowH = 22;
-  int top = constrain(menuSel - MENU_VISIBLE / 2, 0, M_COUNT - MENU_VISIBLE);
-  for (int first = 0; first < MENU_VISIBLE; first += 4) {
-    int rows = min(4, MENU_VISIBLE - first);
+  const int visible = min(MENU_VISIBLE, m.count);
+  int top = max(0, min(m.sel - visible / 2, m.count - visible));
+  for (int first = 0; first < visible; first += 4) {
+    int rows = min(4, visible - first);
     spr.setClipRect(0, 0, 240, rows * rowH);
     spr.fillScreen(C_BG);
     for (int k = 0; k < rows; k++) {
       int i = top + first + k, y = k * rowH;
-      bool sel = i == menuSel;
+      bool sel = i == m.sel;
+      bool red = m.danger && m.danger(i);
       if (sel) spr.fillRoundRect(4, y + 1, 232, rowH - 2, 5, C_CARD);
       if (sel) spr.fillRect(4, y + 3, 3, rowH - 6, C_ACCENT);
       spr.setFont(sel ? F_BOLD : F_SMALL);
-      spr.setTextColor(i == M_OFF || i == M_FORMAT ? C_RED : (sel ? C_TEXT : C_DIM));
-      spr.drawString(tr(MENU_LABEL[i]), 14, y + 3);
-      char v[20];
-      menuValue(i, v, sizeof(v));
+      spr.setTextColor(red ? C_RED : (sel ? C_TEXT : C_DIM));
+      char l[32];
+      m.label(i, l, sizeof(l));
+      spr.drawString(l, 14, y + 3);
+      char v[24];
+      m.value(i, v, sizeof(v));
       if (v[0]) {
-        spr.setTextColor(i == M_FORMAT ? C_RED : (sel ? C_ACCENT : C_DIM));
+        spr.setTextColor(red ? C_RED : (sel ? C_ACCENT : C_DIM));
         spr.drawString(v, 228 - spr.textWidth(v), y + 3);
       }
-      if (i == MENU_SEPARATOR) spr.fillRect(8, y, 224, 2, C_DIM);   // line above the dangerous items
+      if (i == m.separator) spr.fillRect(8, y, 224, 2, C_DIM);   // line above the dangerous items
     }
     pushPart(34 + first * rowH, rows * rowH);
   }
-  int used = 34 + MENU_VISIBLE * rowH;
+  int used = 34 + visible * rowH;
   if (used < 240) lcd.fillRect(0, used, 240, 240 - used, C_BG);
   // scroll indicator
   if (top > 0) lcd.fillTriangle(232, 36, 228, 42, 236, 42, C_DIM);
-  if (top + MENU_VISIBLE < M_COUNT) lcd.fillTriangle(232, 230, 228, 224, 236, 224, C_DIM);
+  if (top + visible < m.count) lcd.fillTriangle(232, 230, 228, 224, 236, 224, C_DIM);
   spr.clearClipRect();
   lcd.endWrite();
+}
+
+static void mainLabel(int i, char* o, size_t n) { strlcpy(o, tr(MENU_LABEL[i]), n); }
+static bool mainDanger(int i) { return i == M_OFF || i == M_FORMAT; }
+
+static void drawMenu() {
+  MenuView m{tr(Str::MENU_TITLE), tr(Str::MENU_HINT), M_COUNT, menuSel, MENU_SEPARATOR,
+             mainLabel, menuValue, mainDanger};
+  drawMenuView(m);
   menuDirty = false;
+}
+
+// ------------------------------------------------------------
+//  Update menu
+// ------------------------------------------------------------
+enum UpdItem { U_CHECK, U_INSTALL, U_ROLLBACK, U_MODE, U_BACK, U_COUNT };
+
+static bool updIsArmed(int i) { return updArmed == i && millis() - updArmedMs < 5000; }
+
+static void updLabel(int i, char* o, size_t n) {
+  static const Str L[U_COUNT] = {Str::U_CHECK, Str::U_INSTALL, Str::U_ROLLBACK, Str::U_MODE, Str::M_BACK};
+  strlcpy(o, tr(L[i]), n);
+}
+
+static void updValue(int i, char* v, size_t n) {
+  const OtaInfo& o = otaInfo();
+  v[0] = 0;
+  switch (i) {
+    case U_CHECK:
+      if (o.state == OtaState::Checking) strlcpy(v, tr(Str::OTA_V_CHECKING), n);
+      else if (o.result == Str::OTA_V_NEW) snprintf(v, n, "v%s %s", o.latest, tr(Str::OTA_V_NEW));
+      else if (o.result == Str::OTA_E_HTTP && o.httpCode > 0) snprintf(v, n, "HTTP %d", o.httpCode);
+      else if (o.result == Str::OTA_E_NET && o.detail[0]) strlcpy(v, o.detail, n);   // DNS / TCP / TLS -0x…
+      else strlcpy(v, tr(o.result), n);
+      break;
+    case U_INSTALL:
+      if (updIsArmed(i)) strlcpy(v, tr(Str::V_PWR_AGAIN), n);
+      else if (o.available) snprintf(v, n, "v%s", o.latest);
+      else strlcpy(v, tr(Str::V_NONE), n);
+      break;
+    case U_ROLLBACK:
+      if (updIsArmed(i)) strlcpy(v, tr(Str::V_PWR_AGAIN), n);
+      else if (o.prev[0]) snprintf(v, n, "v%s%s", o.prev, o.prevOnSd ? tr(Str::U_SD) : "");
+      else strlcpy(v, tr(Str::V_NONE), n);
+      break;
+    case U_MODE:
+      strlcpy(v, tr(settings.otaMode == OTA_OFF ? Str::V_OFF :
+                    settings.otaMode == OTA_AUTO ? Str::V_AUTO : Str::V_NOTIFY), n);
+      break;
+    default: break;
+  }
+}
+
+static bool updDanger(int i) { return updIsArmed(i); }
+
+static uint32_t sigUpd() {
+  const OtaInfo& o = otaInfo();
+  uint32_t h = 7;
+  h = mix(h, (uint32_t)o.state);
+  h = mix(h, (uint32_t)o.result);
+  h = mix(h, o.available);
+  h = mix(h, o.progress);
+  h = mix(h, o.httpCode);
+  h = mixStr(h, o.detail);
+  h = mixStr(h, o.latest);
+  h = mixStr(h, o.prev);
+  h = mix(h, updIsArmed(updArmed));
+  h = mix(h, settings.otaMode);
+  h = mix(h, updSel);
+  h = mix(h, settings.language);
+  return h;
+}
+
+static void drawUpdMenu() {
+  char hint[16];
+  snprintf(hint, sizeof(hint), "FW %s", FW_VERSION);
+  MenuView m{tr(Str::UPD_TITLE), hint, U_COUNT, updSel, -1, updLabel, updValue, updDanger};
+  drawMenuView(m);
+  updSig = sigUpd();
+}
+
+static void showUpdMenu() {
+  screen = Screen::UpdMenu;
+  updArmed = -1;
+  drawUpdMenu();
+}
+
+// Progress / result of an install or rollback
+static void drawUpdating() {
+  const OtaInfo& o = otaInfo();
+  lcd.startWrite();
+  lcd.fillScreen(C_BG);
+  lcd.fillRect(0, 0, 240, 30, C_ACCENT);
+  lcd.setFont(F_TITLE);
+  lcd.setTextColor(C_BG);
+  lcd.drawString(tr(Str::UPD_TITLE), 10, 4);
+  lcd.setTextDatum(lgfx::top_center);
+
+  bool failed = o.state == OtaState::Failed;
+  Str title = failed ? Str::OTA_FAILED
+            : o.state == OtaState::Done ? Str::OTA_DONE
+            : o.state == OtaState::Flashing ? Str::OTA_FLASHING
+            : o.state == OtaState::Checking ? Str::OTA_CHECKING
+            : Str::OTA_DOWNLOADING;
+  lcd.setFont(F_BOLD);
+  lcd.setTextColor(failed ? C_RED : C_TEXT);
+  lcd.drawString(tr(title), 120, 52);
+
+  char ver[40];
+  snprintf(ver, sizeof(ver), "v%s  ->  v%s", FW_VERSION, o.target[0] ? o.target : "?");
+  lcd.setFont(F_SMALL);
+  lcd.setTextColor(C_DIM);
+  lcd.drawString(ver, 120, 80);
+
+  if (failed) {
+    char why[40];
+    if (o.result == Str::OTA_E_HTTP && o.httpCode > 0) snprintf(why, sizeof(why), "%s (HTTP %d)", tr(o.result), o.httpCode);
+    else strlcpy(why, tr(o.result), sizeof(why));
+    lcd.setFont(F_BOLD);
+    lcd.setTextColor(C_TEXT);
+    lcd.drawString(why, 120, 130);
+    if (o.result == Str::OTA_E_NET && o.detail[0]) {      // DNS / TLS -0x… / 1200/1554 kB
+      lcd.setFont(F_SMALL);
+      lcd.setTextColor(C_DIM);
+      lcd.drawString(o.detail, 120, 162);
+    }
+    lcd.setFont(&fonts::Font2);
+    lcd.setTextColor(C_DIM);
+    lcd.drawString(tr(Str::AL_HINT), 120, 210);
+  } else {
+    // progress bar
+    lcd.drawRoundRect(20, 118, 200, 22, 6, C_DIM);
+    int w = 196 * o.progress / 100;
+    if (w > 0) lcd.fillRoundRect(22, 120, w, 18, 5, o.state == OtaState::Done ? C_GREEN : C_ACCENT);
+    char pct[8];
+    snprintf(pct, sizeof(pct), "%u %%", o.progress);
+    lcd.setFont(F_BOLD);
+    lcd.setTextColor(C_TEXT);
+    lcd.drawString(pct, 120, 150);
+    lcd.setFont(&fonts::Font2);
+    lcd.setTextColor(C_AMBER);
+    lcd.drawString(tr(Str::OTA_KEEP_POWER), 120, 210);
+  }
+  lcd.setTextDatum(lgfx::top_left);
+  lcd.endWrite();
+  updSig = sigUpd();
 }
 
 // ------------------------------------------------------------
@@ -533,7 +713,10 @@ static void drawInfo() {
   int n = 0;
   char up[16];
   fmtUptime(up, sizeof(up));
-  snprintf(l[n++], 44, "FW %s  %s", FW_VERSION, "Waveshare 1.54");
+  snprintf(l[n++], 44, "FW %s  RAM %uk/%uk  PS %uk", FW_VERSION,           // free / largest block
+           (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+           (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024),
+           (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
   snprintf(l[n++], 44, "SSID: %s", app.ssid[0] ? app.ssid : "-");
   snprintf(l[n++], 44, "IP: %s  %d dBm", app.ip ? IPAddress(app.ip).toString().c_str() : "-", app.rssi);
   snprintf(l[n++], 44, "mDNS: %s.local", settings.hostname);
@@ -555,7 +738,10 @@ static void drawInfo() {
            (unsigned long)getCpuFrequencyMhz());
   char aud[24];
   fmtAudio(aud, sizeof(aud));
-  snprintf(l[n++], 44, "%s %u%%: %s", tr(Str::I_BEEP), settings.beepVolume, aud);
+  if (boardAudioStatus() == AudioStatus::I2sError && boardAudioErrText()[0])
+    snprintf(l[n++], 44, "I2S %u/0x%x %s", boardAudioErrStage(), boardAudioErr(), boardAudioErrText());
+  else
+    snprintf(l[n++], 44, "%s %u%%: %s", tr(Str::I_BEEP), settings.beepVolume, aud);
 
   lcd.startWrite();
   lcd.fillScreen(C_BG);
@@ -630,8 +816,10 @@ static void leaveMenu() {
   menuChanged = false;
 }
 
+static bool inMenu() { return screen == Screen::Menu || screen == Screen::Info || screen == Screen::UpdMenu; }
+
 static void showMain() {
-  if (screen == Screen::Menu || screen == Screen::Info) leaveMenu();
+  if (inMenu()) leaveMenu();
   screen = Screen::Main;
   lcd.fillScreen(C_BG);
   drawMain(true);
@@ -698,11 +886,12 @@ void uiAlert(Alert a) {
   al.active = true;
   al.seq = ++alertSeq;
   if (screen == Screen::Splash) return;          // shown after the splash
+  if (screen == Screen::Updating) return;        // shown after the update screen
   if (!awake) {
     if (!settings.wakeOnAlert) return;           // shown after waking with a button
     lcd.wakeup();
     awake = true;
-  } else if (screen == Screen::Menu || screen == Screen::Info) {
+  } else if (inMenu()) {
     leaveMenu();
   }
   lastInputMs = millis();
@@ -744,7 +933,7 @@ static void drawReady() {
 void uiAllConnected() {
   if (screen == Screen::Splash) { readyPending = true; return; }   // shown after the splash
   if (currentAlert() >= 0) return;                                  // a red alert has priority
-  if (screen == Screen::Menu || screen == Screen::Info || screen == Screen::Message) return;
+  if (inMenu() || screen == Screen::Message || screen == Screen::Updating) return;
   if (!awake) {
     if (!settings.wakeOnAlert) return;
     lcd.wakeup();
@@ -777,7 +966,8 @@ void uiWake() {
 }
 
 void uiSleep() {
-  if (screen == Screen::Menu || screen == Screen::Info) leaveMenu();
+  if (screen == Screen::Updating) return;       // stays on during an update
+  if (inMenu()) leaveMenu();
   backlight(0);
   lcd.sleep();                  // ST7789 SLPIN
   awake = false;
@@ -806,8 +996,10 @@ void uiLoop() {
   if (!awake) return;
   uint32_t now = millis();
 
+  // an update in progress keeps the display on
+  if (screen == Screen::Updating) lastInputMs = now;
   // menu / info return to the main screen after 20 s of inactivity
-  if ((screen == Screen::Menu || screen == Screen::Info) && now - lastInputMs > 20000) {
+  if (inMenu() && now - lastInputMs > 20000) {
     showMain();
   }
   if (screen != Screen::Splash && settings.displayTimeoutS &&
@@ -821,6 +1013,13 @@ void uiLoop() {
   if (now - lastDrawMs < 40) return;   // max ~25 fps
   lastDrawMs = now;
   if (screen == Screen::Main) drawMain(false);
+  else if (screen == Screen::UpdMenu || screen == Screen::Updating) {
+    if (updArmed >= 0 && !updIsArmed(updArmed)) updArmed = -1;   // confirmation expired
+    if (sigUpd() != updSig) {
+      if (screen == Screen::UpdMenu) drawUpdMenu();
+      else drawUpdating();
+    }
+  }
   else if (screen == Screen::Menu) {
     if (formatArmedMs && !formatArmed()) { formatArmedMs = 0; menuDirty = true; }   // confirmation expired
     if (menuDirty) drawMenu();
@@ -899,6 +1098,7 @@ UiAction uiButton(BoardButton b) {
           uiMessage(Str::MSG_FORMATTING, Str::MSG_KEEP_CARD);
           return UiAction::FormatSd;
         case M_INFO:    screen = Screen::Info; drawInfo(); return UiAction::None;
+        case M_UPDATE:  updSel = 0; showUpdMenu(); return UiAction::None;
         case M_OFF:     return UiAction::PowerOff;
         case M_BACK:    showMain(); return UiAction::None;
       }
@@ -910,6 +1110,48 @@ UiAction uiButton(BoardButton b) {
     case Screen::Ready:
       showAlarmOrMain();
       return UiAction::None;
+
+    case Screen::UpdMenu: {
+      auto backToMenu = [&]() {
+        screen = Screen::Menu;
+        menuSel = M_UPDATE;
+        drawMenu();
+      };
+      if (b == BTN_BOTH) { backToMenu(); return UiAction::None; }
+      if (b == BTN_NEXT) { updSel = (updSel + 1) % U_COUNT; updArmed = -1; drawUpdMenu(); return UiAction::None; }
+      if (b == BTN_PREV) { updSel = (updSel + U_COUNT - 1) % U_COUNT; updArmed = -1; drawUpdMenu(); return UiAction::None; }
+      const OtaInfo& o = otaInfo();
+      switch (updSel) {
+        case U_CHECK:
+          if (o.state == OtaState::Checking) return UiAction::None;
+          return UiAction::OtaCheck;
+        case U_INSTALL:
+        case U_ROLLBACK: {
+          bool possible = updSel == U_INSTALL ? o.available : o.prev[0] != 0;
+          if (!possible) return UiAction::None;
+          if (!updIsArmed(updSel)) { updArmed = updSel; updArmedMs = millis(); drawUpdMenu(); return UiAction::None; }
+          updArmed = -1;
+          screen = Screen::Updating;
+          updSig = 0;                       // draw on the next uiLoop
+          return updSel == U_INSTALL ? UiAction::OtaInstall : UiAction::OtaRollback;
+        }
+        case U_MODE:
+          settings.otaMode = (settings.otaMode + 1) % 3;   // notify → auto → off → notify
+          menuChanged = true;
+          drawUpdMenu();
+          return UiAction::SettingsChanged;
+        case U_BACK:
+          backToMenu();
+          return UiAction::None;
+      }
+      return UiAction::None;
+    }
+
+    case Screen::Updating: {
+      OtaState st = otaInfo().state;
+      if (st == OtaState::Failed || st == OtaState::Idle) showUpdMenu();   // close the result
+      return UiAction::None;
+    }
 
     case Screen::Alarm: {        // a button closes the shown alert
       int i = currentAlert();

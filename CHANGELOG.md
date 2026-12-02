@@ -1,5 +1,24 @@
 # Changelog
 
+## v3.2 — 2026-12-02
+- **Firmware update over Wi-Fi from GitHub.** Menu → *Update*: *Check now*, *Install*,
+  *Previous version*, *Auto check* (`ota = off | notify | auto`, default `notify`). A new version
+  is shown on the main screen (`update vX.Y`).
+- Updates are **signed** (ECDSA P-256, `manifest.json` in every release); the signature and the
+  SHA-256 are checked before the new firmware is activated. Downloaded over HTTPS.
+- Written into the second flash slot; **automatic rollback** if the new version does not run for
+  20 s; *Previous version* = the other slot or a **backup on the SD card** (`/Firmware`, last 3).
+- Install with external power or the battery ≥ 30 % (auto mode: ≥ 90 %); a version that is
+  already on the board (second slot after a rollback, SD backup) is installed without downloading.
+- After the confirmation the board ends the RTP-MIDI session itself (auto mode installs only
+  after 10 min without a session). An interrupted download is retried (3×).
+- `scripts/release.sh` creates the signed `manifest.json`.
+- **PSRAM enabled** (8 MB, ESP32-S3R8): TLS buffers and big allocations go there, the internal RAM
+  stays free for Wi-Fi, USB host and audio. Info shows the free memory in the first line.
+- Beep: I2S over the ESP-IDF driver, channel created once in internal RAM (works with PSRAM);
+  Info shows the driver error if the audio cannot start.
+- The green "ALL CONNECTED" screen stays 10 s (was 3 s).
+
 ## v3.1 — 2026-12-02
 - **Power profile** `power_profile = auto | battery | performance` (menu *Power mode*), default `auto`:
   with external power (USB device connected or charging) the board switches to **performance

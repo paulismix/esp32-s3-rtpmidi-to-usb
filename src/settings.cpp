@@ -7,6 +7,7 @@
 #include "storage.h"
 #include "config.h"
 #include "lang.h"
+#include "ota.h"
 
 Settings settings;
 
@@ -51,6 +52,8 @@ static void setDefaults(Settings& s) {
   s.language     = GUI_LANGUAGE;
   s.powerProfile = POWER_PROFILE;
   s.txPowerPoweredDbm = WIFI_TX_DBM_POWERED;
+  s.otaMode      = OTA_MODE;
+  s.otaUrl[0]    = 0;
 }
 
 // Value ranges, so that a bad value in config.ini cannot break anything
@@ -58,6 +61,8 @@ static void sanitize(Settings& s) {
   s.txPowerDbm  = constrain(s.txPowerDbm, 2.0f, 20.0f);
   if (!(s.txPowerPoweredDbm >= 2.0f && s.txPowerPoweredDbm <= 20.0f)) s.txPowerPoweredDbm = WIFI_TX_DBM_POWERED;
   if (s.powerProfile > PWR_PERFORMANCE) s.powerProfile = POWER_PROFILE;
+  if (s.otaMode > OTA_AUTO) s.otaMode = OTA_MODE;
+  s.otaUrl[sizeof(s.otaUrl) - 1] = 0;
   if (s.wifiSleep > 2) s.wifiSleep = 1;
   if (s.rtpPort == 0) s.rtpPort = 5004;
   if (s.remotePort == 0) s.remotePort = 5004;
@@ -99,6 +104,10 @@ void settingsBegin() {
       if (len < offsetof(Settings, txPowerPoweredDbm) + sizeof(float)) {   // FW < 3.1
         stored.powerProfile = POWER_PROFILE;
         stored.txPowerPoweredDbm = WIFI_TX_DBM_POWERED;
+      }
+      if (len < offsetof(Settings, otaUrl) + sizeof(stored.otaUrl)) {   // FW < 3.2
+        stored.otaMode = OTA_MODE;
+        stored.otaUrl[0] = 0;
       }
       settings = stored;
     }
@@ -188,6 +197,14 @@ static uint8_t parseLanguage(String v) {
   return LANG_EN;
 }
 
+// ota = off / notify / auto
+static uint8_t parseOtaMode(String v) {
+  v.toLowerCase();
+  if (v == "off" || v == "0" || v == "no" || v == "ne")     return OTA_OFF;
+  if (v == "auto" || v == "2")                               return OTA_AUTO;
+  return OTA_NOTIFY;
+}
+
 static void applyKey(Settings& s, String key, const String& v) {
   key.toLowerCase();
   const char* c = v.c_str();
@@ -219,6 +236,8 @@ static void applyKey(Settings& s, String key, const String& v) {
   else if (key == "cpu_mhz") {}                                   // fixed since FW 3.1 – ignored
   else if (key == "power_profile")        s.powerProfile = parsePowerProfile(v);
   else if (key == "tx_power_powered")     s.txPowerPoweredDbm = v.toFloat();
+  else if (key == "ota")                  s.otaMode = parseOtaMode(v);
+  else if (key == "ota_url")              strlcpy(s.otaUrl, c, sizeof(s.otaUrl));
   else if (key == "debug")                s.debug        = parseDebug(v);
   else if (key == "log_udp_port")         s.logUdpPort   = v.toInt();
   else if (key == "battery_log_s")        s.batteryLogS  = v.toInt();
@@ -371,7 +390,21 @@ static String buildIni(const Settings& s) {
   t += "# Port for the UDP log (not 5004/5005 - those are the network MIDI ports)\n";
   t += "log_udp_port = " + String(s.logUdpPort) + "\n";
   t += "# How often the battery state is logged (seconds, min. 5)\n";
-  t += "battery_log_s = " + String(s.batteryLogS) + "\n";
+  t += "battery_log_s = " + String(s.batteryLogS) + "\n\n";
+
+  t += "# ------------------------------------------------------------\n";
+  t += "[update]\n";
+  t += "# ------------------------------------------------------------\n";
+  t += "# Firmware update over Wi-Fi from GitHub (menu \"Update\"):\n";
+  t += "#   off    = never check\n";
+  t += "#   notify = check after start and every 12 h, install from the menu (default)\n";
+  t += "#   auto   = also install by itself - on external power (or battery >= 90 %) if there was\n";
+  t += "#            no RTP-MIDI session for 10 min\n";
+  t += "# Updates are signed; a firmware without a valid signature is never installed.\n";
+  t += "# Backups go to /Firmware on the SD card (last 3 versions).\n";
+  t += "ota = " + String(otaModeName(s.otaMode)) + "\n";
+  t += "# Manifest URL for testing (empty = the latest GitHub release)\n";
+  t += "ota_url = " + String(s.otaUrl) + "\n";
   return t;
 }
 

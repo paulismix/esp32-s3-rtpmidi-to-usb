@@ -15,7 +15,9 @@
 // ============================================================
 
 #include <Wire.h>
-#include <ESP_I2S.h>
+#include <driver/i2s_std.h>
+#include <esp_heap_caps.h>
+#include <sdkconfig.h>
 #include "board.h"
 
 static constexpr int PIN_I2C_SDA = 42;
@@ -38,11 +40,106 @@ struct BeepReq {
   uint8_t  volume;
 };
 
-static I2SClass      i2s;
 static QueueHandle_t beepQueue = nullptr;
 static uint8_t       esAddr = 0x18;
 static bool          wireStarted = false;
 static volatile AudioStatus audioStatus = AudioStatus::None;   // no beep yet
+static i2s_chan_handle_t    tx = nullptr;
+static volatile uint16_t    audioErr = 0;        // esp_err_t of the last I2S failure
+static volatile uint8_t     audioErrStage = 0;   // 1 = new channel, 2 = init, 3 = enable
+
+// The driver says what is wrong only in its error log (serial is not available, the USB
+// port is the host) → catch the last error line while starting, shown on Info.
+static char         errLine[64] = "";
+static vprintf_like_t prevLog = nullptr;
+static int catchLog(const char* fmt, va_list ap) {
+  char line[160];
+  va_list cp;
+  va_copy(cp, ap);
+  vsnprintf(line, sizeof(line), fmt, cp);
+  va_end(cp);
+  if (line[0] == 'E') {                              // "E (123) i2s_std: i2s_std_set_clock(123): ..."
+    const char* m = strrchr(line, ':');               // the message after the last ':'
+    const char* f = strstr(line, ") ");
+    char out[sizeof(errLine)];
+    snprintf(out, sizeof(out), "%s", (m && m[1]) ? m + 2 : (f ? f + 2 : line));
+    size_t n = strlen(out);
+    while (n && (out[n - 1] == '\n' || out[n - 1] == '\r')) out[--n] = 0;
+    if (n && !errLine[0]) strlcpy(errLine, out, sizeof(errLine));   // the first one = the cause
+  }
+  return prevLog ? prevLog(fmt, ap) : vprintf(fmt, ap);
+}
+
+// I2S straight over the ESP-IDF driver (the ESP_I2S wrapper only says "failed"):
+// master, Philips 16 bit stereo, MCLK = 256 × fs = 4.096 MHz for the ES8311.
+// The channel is created once and kept; between beeps it is only disabled (clocks stopped).
+//
+// PSRAM: the driver allocates its channel context with MALLOC_CAP_DEFAULT, which may land
+// in PSRAM, but the Arduino libs are built with GDMA_ISR_IRAM_SAFE → the GDMA driver refuses
+// it ("user context not in internal RAM"). So while the channel is created, the free PSRAM
+// is taken for a moment and the driver has to use internal RAM.
+static bool i2sCreate();
+static bool i2sCreateInternal() {
+  static constexpr int MAXP = 24;
+  void* hold[MAXP];
+  int n = 0;
+  if (psramFound()) {
+    heap_caps_malloc_extmem_enable(SIZE_MAX);
+    while (n < MAXP) {
+      size_t b = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+      if (b < 16) break;
+      void* p = heap_caps_malloc(b, MALLOC_CAP_SPIRAM);
+      if (!p) break;
+      hold[n++] = p;
+    }
+  }
+  bool ok = i2sCreate();
+  while (n) heap_caps_free(hold[--n]);
+  if (psramFound()) heap_caps_malloc_extmem_enable(CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL);
+  return ok;
+}
+
+static bool i2sCreate() {
+  i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_AUTO, I2S_ROLE_MASTER);
+  cc.auto_clear = true;                              // underrun → silence, not a buzz
+  esp_err_t e = i2s_new_channel(&cc, &tx, nullptr);
+  if (e != ESP_OK) { tx = nullptr; audioErr = e; audioErrStage = 1; return false; }
+  i2s_std_config_t sc = {};
+  i2s_std_clk_config_t clk = {};                     // (the IDF macro does not compile in C++)
+  clk.sample_rate_hz = SAMPLE_RATE;
+  clk.clk_src = I2S_CLK_SRC_DEFAULT;
+  clk.mclk_multiple = I2S_MCLK_MULTIPLE_256;
+  i2s_std_slot_config_t slot = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
+  sc.clk_cfg = clk;
+  sc.slot_cfg = slot;
+  sc.gpio_cfg.mclk = (gpio_num_t)PIN_MCLK;
+  sc.gpio_cfg.bclk = (gpio_num_t)PIN_SCLK;
+  sc.gpio_cfg.ws   = (gpio_num_t)PIN_LRCK;
+  sc.gpio_cfg.dout = (gpio_num_t)PIN_DSDIN;
+  sc.gpio_cfg.din  = I2S_GPIO_UNUSED;
+  errLine[0] = 0;
+  prevLog = esp_log_set_vprintf(catchLog);
+  e = i2s_channel_init_std_mode(tx, &sc);
+  esp_log_set_vprintf(prevLog);
+  if (e != ESP_OK) { audioErr = e; audioErrStage = 2; i2s_del_channel(tx); tx = nullptr; return false; }
+  return true;
+}
+
+static bool i2sStart() {
+  if (!tx && !i2sCreateInternal()) return false;
+  esp_err_t e = i2s_channel_enable(tx);
+  if (e != ESP_OK) { audioErr = e; audioErrStage = 3; return false; }
+  return true;
+}
+
+static void i2sStop() {
+  if (tx) i2s_channel_disable(tx);
+}
+
+static void i2sWrite(const void* d, size_t n) {
+  size_t w = 0;
+  if (tx) i2s_channel_write(tx, d, n, &w, pdMS_TO_TICKS(500));
+}
 
 // ------------------------------------------------------------
 //  ES8311 over I2C
@@ -156,7 +253,7 @@ static void writeTone(uint16_t freq, uint16_t ms) {
       buf[i * 2] = v;
       buf[i * 2 + 1] = v;
     }
-    i2s.write((const uint8_t*)buf, n * 4);
+    i2sWrite(buf, n * 4);
     done += n;
   }
 }
@@ -166,8 +263,7 @@ static void beepTask(void*) {
   for (;;) {
     if (xQueueReceive(beepQueue, &r, portMAX_DELAY) != pdTRUE) continue;
 
-    i2s.setPins(PIN_SCLK, PIN_LRCK, PIN_DSDIN, PIN_ASDOUT, PIN_MCLK);
-    if (!i2s.begin(I2S_MODE_STD, SAMPLE_RATE, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO)) {
+    if (!i2sStart()) {
       audioStatus = AudioStatus::I2sError;
       continue;
     }
@@ -182,7 +278,7 @@ static void beepTask(void*) {
         writeTone(r.freq[i], r.ms[i]);
         if (i + 1 < r.count) writeTone(0, 40);
       }
-      // i2s.write() returns once the data is queued to DMA (~90 ms of audio) → silence,
+      // i2sWrite() returns once the data is queued to DMA (~90 ms of audio) → silence,
       // so the tone plays completely, and only then turn the amplifier off
       writeTone(0, TAIL_MS);
       delay(20);
@@ -192,7 +288,7 @@ static void beepTask(void*) {
     } else {
       audioStatus = AudioStatus::NotFound;
     }
-    i2s.end();
+    i2sStop();
   }
 }
 
@@ -213,4 +309,7 @@ void boardAudioTask() {}
 
 AudioStatus boardAudioStatus() { return audioStatus; }
 uint8_t     boardAudioAddr()   { return esAddr; }
+uint16_t    boardAudioErr()     { return audioErr; }
+uint8_t     boardAudioErrStage(){ return audioErrStage; }
+const char* boardAudioErrText() { return errLine; }
 

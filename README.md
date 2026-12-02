@@ -121,6 +121,8 @@ optionally `sd/splash.png`) to the **root** of a FAT32 card.
 | `power_profile` | `auto` (default) = performance mode on external power, battery mode otherwise; `battery`; `performance` (chapter 6) |
 | `tx_power_powered` | performance mode: transmit power 2–20 dBm (default 12) |
 | `debug` | where the log goes: `off` (default) / `sd` (`/Logs`) / `udp` (Wi-Fi to the Mac) / `both` |
+| `ota` | firmware update over Wi-Fi: `off` / `notify` (default) / `auto` (chapter 3) |
+| `ota_url` | manifest URL for testing (empty = the latest GitHub release) |
 | `log_udp_port`, `battery_log_s` | UDP log port (default 5010; not 5004/5005 = RTP-MIDI ports), battery log interval |
 
 SD card pins (schematic, SDMMC 4-bit): CLK 16, CMD 15, D0 17, D1 18, D2 13, D3 14.
@@ -154,6 +156,41 @@ esptool.py --chip esp32s3 write_flash 0x10000 esp32-s3-rtpmidi-to-usb-vX.Y-app.b
 
 Release binaries contain no Wi-Fi credentials → put them into `config.ini` on the SD card.
 Settings stored in flash (NVS) are kept by both variants.
+
+### Over Wi-Fi from GitHub (from FW 3.2)
+Menu → **Update** opens the update menu (the title shows the running version):
+
+| Item | What it does |
+|------|--------------|
+| **Check now** | asks GitHub right away; shows `up to date`, `v3.3 new`, `no internet`, … |
+| **Install** | installs the found version – press PWR **twice within 5 s** |
+| **Previous version** | back to the previous version (twice PWR); `SD` = from the backup on the card |
+| **Auto check** | `notify` (default) / `auto` / `off` = `ota` in `config.ini` |
+
+- **notify:** the board checks 60 s after Wi-Fi connects and then every 12 h. A new version is
+  shown in the bottom line of the main screen (`update v3.3`) and in the menu; nothing is installed
+  by itself. **auto** also installs – only on external power (or with the battery ≥ 90 %) and
+  when there was no RTP-MIDI session for 10 min. Without internet (e.g. a gig network) the check just fails quietly.
+- **Install** needs Wi-Fi with internet and **external power or the battery ≥ 30 %** (with a full
+  battery the board cannot see the charger), otherwise the menu says why. After
+  the confirmation the board **ends the RTP-MIDI session itself** (Ableton sees it leave) and does
+  not invite the Mac until the update is over. It takes ~30–60 s, the progress is on the display;
+  then the board restarts. Settings (NVS) and the SD card are kept.
+- **No repeated download:** when the release version is already on the board (the second flash
+  slot after *Previous version*, or the SD backup), it is installed from there in a few seconds.
+  It is still checked against the SHA-256 of the signed manifest.
+- **Security:** every update is **signed** (ECDSA P-256). The board checks the signature of the
+  manifest and the SHA-256 of the firmware **before** switching to it – an unsigned or damaged
+  firmware is never started. Downloaded over HTTPS (certificate checked).
+- **Safe switch:** the firmware is written into the second flash slot, the running one stays
+  untouched. If anything fails (Wi-Fi drop, power loss, checksum), the old version keeps running.
+- **Automatic rollback:** a new version is confirmed after 20 s of running. If it crashes or
+  restarts before that, the bootloader starts the previous version again.
+  > Do not switch the board off in the first 20 s after an update – that would also roll back.
+- **Backups on the SD card:** `/Firmware/esp32-s3-rtpmidi-to-usb-vX.Y-app.bin` + `.json`
+  (signed manifest), the last 3 versions. *Previous version* uses the second flash slot, and when
+  that one is not usable, the newest older backup from the card (signature checked again).
+- Log lines start with `[OTA]`.
 
 ---
 
@@ -268,7 +305,7 @@ display is woken when `wake_on_alert` is on (otherwise the alert shows after a b
 The alert texts follow the selected language, also when the language is changed later.
 
 **All connected (green background):** when Wi-Fi, RTP-MIDI and USB HOST all become OK, a green
-full-screen "ALL CONNECTED" with a check mark is shown for 3 s (any button closes it sooner). It does
+full-screen "ALL CONNECTED" with a check mark is shown for 10 s (any button closes it sooner). It does
 not interrupt the menu, red alerts have priority, and a dark display is woken only with the menu item *Alerts* = yes.
 
 **Battery and time estimate:** the percentage is inside the battery icon, the remaining time left
@@ -296,8 +333,9 @@ twice) and **Power off**. Changes are stored to flash.
   the codec "beeps" (Info shows OK) but nothing is heard.
 - Codec ES8311 + amplifier NS4150B are powered **only for the beep** (~0.2 s). Setting: menu or `beep_volume`.
 
-**Info** shows IP, RSSI, mDNS, RTP session, Mac, Zoom MIDI endpoints, MIDI message counts,
-battery, uptime, SD state, boot number, debug and audio state. Menu and Info close after 20 s
+**Info** shows the firmware version and free memory (`RAM free/largest block  PS` = PSRAM, in kB),
+IP, RSSI, mDNS, RTP session, Mac, Zoom MIDI endpoints, MIDI message counts, battery, uptime,
+SD state, boot number, debug and audio state (`I2S 2/0x102 <reason>` if the audio cannot start). Menu and Info close after 20 s
 of inactivity.
 
 ### Buttons
@@ -366,6 +404,15 @@ Every bigger change is released as a new firmware version (after approval) on Gi
    overridden with empty strings and the binary is checked for them),
 3. commit, tag `vX.Y`, push and `gh release create vX.Y release/vX.Y/* --notes-file …`.
 
+`release.sh` also writes **`manifest.json`** for the update over Wi-Fi: version, size, SHA-256,
+firmware URL and an **ECDSA P-256 signature**. The private key is **never in git**:
+`~/.config/esp32-s3-rtpmidi-to-usb/ota_signing_key.pem` (or `$OTA_SIGNING_KEY`); the script
+refuses to sign when it does not match the public key in
+[`include/ota_pubkey.h`](include/ota_pubkey.h). **Back the key up** – without it no update can be
+published (boards would have to be flashed by cable with a new public key).
+The board reads `releases/latest/download/manifest.json`, so a **pre-release** is never offered;
+test builds: `FW_VERSION_OVERRIDE=x.y.z PLATFORMIO_BUILD_FLAGS='-DFW_VERSION=\"x.y.z\" -DOTA_TEST_URL=\"…\"'`.
+
 ---
 
 ## Project structure
@@ -378,17 +425,19 @@ include/config.h             defaults, FW_VERSION
 include/settings.h           runtime settings (NVS + config.ini)
 include/lang.h               GUI strings EN / CZ
 include/storage.h            SD card, /Logs
+include/ota.h, ota_pubkey.h  firmware update over Wi-Fi, public signing key
 include/app_state.h          application state for the GUI
 include/ui.h, board.h        GUI and board hardware
 src/main.cpp                 Wi-Fi + RTP-MIDI → queue → USB host (Zoom), log, alerts
 src/settings.cpp             NVS, config.ini parser / writer (read only when changed)
 src/lang.cpp                 string table lookup
 src/storage_sd.cpp           SDMMC 4-bit, debug log
+src/ota.cpp                  update from GitHub: manifest, signature, OTA slot, SD backups, rollback
 src/ui_waveshare154.cpp      GUI (LovyanGFX): splash, main screen, menu, info, alerts
 src/audio_waveshare154.cpp   beep: ES8311 + NS4150B (powered only for the tone)
 src/board_waveshare154.cpp   power, battery, buttons
 scripts/env_secrets.py       SSID/password from .env into the build (.env is in .gitignore)
-scripts/release.sh           release build without credentials → release/vX.Y/
+scripts/release.sh           release build without credentials + signed manifest.json → release/vX.Y/
 docs/                        schematic, original specification
 ```
 

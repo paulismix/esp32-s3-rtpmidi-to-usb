@@ -56,6 +56,10 @@ struct Settings {
   // --- added in FW 3.1 ---
   uint8_t  powerProfile;       // PWR_AUTO / PWR_BATTERY / PWR_PERFORMANCE
   float    txPowerPoweredDbm;  // transmit power in performance mode, 2–20 dBm
+
+  // --- added in FW 3.2 ---
+  uint8_t  otaMode;            // OTA_OFF / OTA_NOTIFY / OTA_AUTO (ota.h)
+  char     otaUrl[128];        // manifest URL ("" = latest GitHub release)
 };
 
 extern Settings settings;

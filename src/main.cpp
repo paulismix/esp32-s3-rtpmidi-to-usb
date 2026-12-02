@@ -32,6 +32,7 @@
 #include "storage.h"
 #include "app_state.h"
 #include "ui.h"
+#include "ota.h"
 
 AppState app;
 
@@ -276,6 +277,8 @@ static void zoomSend(uint8_t status, uint8_t d1, int d2 = -1) {
 }
 
 static void logf(const char* fmt, ...);
+static bool rtpHold = false;            // RTP session closed for a firmware update (closeRtpForUpdate)
+static void otaLog(const char* line) { logf("%s", line); }
 
 static void drainOutQueue() {
   static int  lastStatusLogged = 0;      // USB_TRANSFER_STATUS_COMPLETED
@@ -463,6 +466,7 @@ static void onAppleMidiConnected(const uint32_t&, const char* name) {
 static void onAppleMidiDisconnected(const uint32_t&) {
   app.rtpConnected = false;
   app.rtpPeer[0] = 0;
+  if (rtpHold) { logf("[RTP] Session ended (firmware update)"); return; }   // intended, no alert
   alert(Alert::Ableton);
 }
 
@@ -642,7 +646,27 @@ static void wifiTask() {
 }
 
 // RTP-MIDI: the board invites the Mac (remote_ip) until it connects
+// Firmware update confirmed in the menu: the board ends the RTP-MIDI session itself and
+// does not invite the Mac until the update is over (the board restarts after it anyway)
+
+static void closeRtpForUpdate() {
+  rtpHold = true;
+  if (app.rtpConnected) {
+    logf("[RTP] Ending the session for the firmware update");
+    AppleMIDI.sendEndSession();          // BY to the Mac, the disconnect callback follows
+    app.rtpConnected = false;
+    app.rtpPeer[0] = 0;
+  }
+}
+
 static void inviteTask() {
+  if (rtpHold) {                         // update over (failed / refused) → invite again
+    OtaState st = otaInfo().state;
+    if (st == OtaState::Checking || st == OtaState::Downloading || st == OtaState::Flashing ||
+        st == OtaState::Done) return;
+    rtpHold = false;
+    lastInviteMs = 0;
+  }
   if (!settings.remoteIp || !midiStarted || app.rtpConnected || app.wifi != WifiState::Connected) return;
   if (lastInviteMs && millis() - lastInviteMs < 20000) return;
   lastInviteMs = millis();
@@ -779,6 +803,7 @@ void setup() {
     p.end();
   }
   SdSync sync = settingsSyncFromSD();
+  otaBegin();                    // slot bookkeeping, SD backups (card still mounted here)
   app.sdPresent = sdMounted();
   app.sdStatus = sdSyncStr(sync);
   setCpuFrequencyMhz(CPU_MHZ);    // fixed, never switched at runtime
@@ -793,6 +818,10 @@ void setup() {
   logf("=== esp32-s3-rtpmidi-to-usb v%s (%s) %lu MHz, boot #%lu ===",
        FW_VERSION, boardName(), (unsigned long)getCpuFrequencyMhz(), (unsigned long)app.bootNo);
   logf("[CFG] %s, GUI language %s", sdSyncName(sync), languageName(settings.language));
+  if (otaInfo().justUpdated) logf("[OTA] first start after the update to v%s%s", FW_VERSION,
+                                  otaInfo().pendingVerify ? " - confirmed after 20 s of running" : "");
+  logf("[OTA] mode %s, previous version: %s%s", otaModeName(settings.otaMode),
+       otaInfo().prev[0] ? otaInfo().prev : "none", otaInfo().prevOnSd ? " (SD backup)" : "");
 
   // --- RTP-MIDI (MIDI.begin only after Wi-Fi is up) ---
   AppleMIDI.setName(settings.sessionName);
@@ -852,9 +881,25 @@ void loop() {
     case UiAction::SaveSd:          saveSd(); break;
     case UiAction::FormatSd:        formatSd(); break;
     case UiAction::SettingsChanged: settingsSave(); applyDebug(); powerTask(true); break;
+    case UiAction::OtaCheck:        if (!otaCheckNow()) logf("[OTA] check refused: %s", tr(otaInfo().result)); break;
+    // settings to NVS first: the new firmware (release build, no compiled-in Wi-Fi) starts from them
+    case UiAction::OtaInstall:      settingsSave(); closeRtpForUpdate(); if (!otaInstall())  logf("[OTA] install refused: %s", tr(otaInfo().result)); break;
+    case UiAction::OtaRollback:     settingsSave(); closeRtpForUpdate(); if (!otaRollback()) logf("[OTA] rollback refused: %s", tr(otaInfo().result)); break;
     default: break;
   }
   uiLoop();
+
+  otaLoop(otaLog);
+  if (otaRestartPending()) {     // new boot slot set → restart (the progress screen shows "Done")
+    static uint32_t doneMs = 0;
+    if (!doneMs) doneMs = millis();
+    if (millis() - doneMs > 1500) {
+      logf("[OTA] restarting");
+      sdLogEnd();
+      delay(200);
+      ESP.restart();
+    }
+  }
 
   if (millis() - lastBattLogMs > settings.batteryLogS * 1000UL) {
     lastBattLogMs = millis();

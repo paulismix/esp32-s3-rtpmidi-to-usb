@@ -37,6 +37,10 @@ void  boardBeep(const uint16_t* freqHz, const uint16_t* durMs, uint8_t count, ui
 void  boardAudioTask();
 // Audio state + I2C address of the codec (0 = not found yet).
 AudioStatus boardAudioStatus();
+// Last I2S error (diagnostics): esp_err_t + stage (1 new channel, 2 init, 3 enable).
+uint16_t    boardAudioErr();
+uint8_t     boardAudioErrStage();
+const char* boardAudioErrText();   // driver error message ("" = none)
 uint8_t     boardAudioAddr();
 // Powers the board off (GPIO2 LOW; stays on when powered from USB).
 void  boardPowerOff();

@@ -7,12 +7,18 @@
 // ============================================================
 #pragma once
 #include <Arduino.h>
+#include <FS.h>
 
 // Mounts the card (if not mounted yet). false = no card / error.
 bool   sdMount();
-// Unmounts the card (when it is not needed for logging).
+// Unmounts the card (when it is not needed for logging). Not while it is held (sdHold).
 void   sdUnmount();
 bool   sdMounted();
+// Keep the card mounted while another task uses it (firmware update). false = no card.
+bool   sdHold();
+void   sdRelease();
+// File system of the card (valid while mounted)
+fs::FS& sdFs();
 
 // File info: size and last-modified time. false = does not exist.
 bool   sdStat(const char* path, uint32_t& size, uint32_t& mtime);

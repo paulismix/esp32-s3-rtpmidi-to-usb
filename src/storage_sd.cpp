@@ -15,6 +15,7 @@ static constexpr int PIN_SD_D2  = 13;
 static constexpr int PIN_SD_D3  = 14;
 
 static bool mounted = false;
+static volatile int holds = 0;
 
 bool sdMount() {
   if (mounted) return true;
@@ -24,12 +25,22 @@ bool sdMount() {
 }
 
 void sdUnmount() {
-  if (!mounted) return;
+  if (!mounted || holds > 0) return;
   SD_MMC.end();
   mounted = false;
 }
 
 bool sdMounted() { return mounted; }
+
+bool sdHold() {
+  if (!sdMount()) return false;
+  holds++;
+  return true;
+}
+
+void sdRelease() { if (holds > 0) holds--; }
+
+fs::FS& sdFs() { return SD_MMC; }
 
 // SDMMCFS::_card is protected → accessed via a member pointer from a derived class
 struct SdCardAccess : fs::SDMMCFS {

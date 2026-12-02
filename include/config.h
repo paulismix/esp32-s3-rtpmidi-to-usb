@@ -7,7 +7,9 @@
 #pragma once
 #include <Arduino.h>
 
-#define FW_VERSION         "3.1"
+#ifndef FW_VERSION                       // test builds: -DFW_VERSION=\"x.y.z\"
+#define FW_VERSION         "3.2"
+#endif
 
 // ---------- Wi-Fi ----------
 // 2.4 GHz network, board and Mac on the same router/subnet.
@@ -67,7 +69,7 @@
 #define WAKE_ON_ALERT      1             // turn on for Zoom/Ableton/Wi-Fi loss and low battery
 #define SPLASH_MS          1500
 // Green full-screen "ALL CONNECTED" when Wi-Fi + RTP-MIDI + USB HOST are all OK (closes by itself)
-#define READY_SCREEN_MS    3000
+#define READY_SCREEN_MS    10000
 // GUI language: 0 = English, 1 = Czech (lang.h)
 #define GUI_LANGUAGE       0
 
@@ -85,6 +87,11 @@
 // ---------- Power ----------
 // Fixed CPU clock (not switched at runtime: USB host + Wi-Fi keep running). The CPU must not sleep.
 #define CPU_MHZ            160
+
+// ---------- Firmware update (GitHub Releases) ----------
+// 0 = off, 1 = notify (check, install from the menu), 2 = auto (installs by itself on external
+// power when there was no RTP session for 10 min)
+#define OTA_MODE           1
 
 // ---------- Log ----------
 // Where the log goes: 0 = off, 1 = SD (/Logs), 2 = UDP (Wi-Fi to the Mac), 3 = both.

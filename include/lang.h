@@ -42,6 +42,7 @@ enum Lang : uint8_t { LANG_EN = 0, LANG_CZ = 1, LANG_COUNT };
   X(M_DEBUG,         "Debug log",             "Debug log")                               \
   X(M_LANG,          "Language",              "Jazyk")                                   \
   X(M_POWER,         "Power mode",            "Napajeni")                                \
+  X(M_UPDATE,        "Update",                "Aktualizace")                             \
   X(M_SAVE,          "Save config to SD",     "Ulozit config na SD")                     \
   X(M_RELOAD,        "Load config.ini",       "Nacist config.ini")                       \
   X(M_INFO,          "Info",                  "Info")                                    \
@@ -60,6 +61,40 @@ enum Lang : uint8_t { LANG_EN = 0, LANG_CZ = 1, LANG_COUNT };
   X(V_AUTO,          "auto",                  "auto")                                    \
   X(V_BATTERY,       "battery",               "baterie")                                 \
   X(V_PERF,          "performance",           "vykon")                                   \
+  X(V_NOTIFY,        "notify",                "oznamit")                                 \
+  X(V_NONE,          "-",                     "-")                                       \
+  /* --- update menu --- */                                                              \
+  X(UPD_TITLE,       "UPDATE",                "AKTUALIZACE")                             \
+  X(U_CHECK,         "Check now",             "Hledat novou")                            \
+  X(U_INSTALL,       "Install",               "Instalovat")                              \
+  X(U_ROLLBACK,      "Previous version",      "Predchozi verze")                         \
+  X(U_MODE,          "Auto check",            "Kontrola")                                \
+  X(U_SD,            " SD",                   " SD")                                     \
+  X(OTA_V_NEVER,     "not checked",           "nehledano")                               \
+  X(OTA_V_CHECKING,  "checking...",           "hledam...")                               \
+  X(OTA_V_UPTODATE,  "up to date",            "aktualni")                                \
+  X(OTA_V_NEW,       "new",                   "nova")                                    \
+  X(OTA_E_NET,       "no internet",           "bez internetu")                           \
+  X(OTA_E_HTTP,      "server error",          "chyba serveru")                           \
+  X(OTA_E_WIFI,      "no Wi-Fi",              "bez Wi-Fi")                               \
+  X(OTA_E_MANIFEST,  "bad manifest",          "vadny manifest")                          \
+  X(OTA_E_SIG,       "bad signature",         "neplatny podpis")                         \
+  X(OTA_E_HASH,      "checksum mismatch",     "nesedi soucet")                           \
+  X(OTA_E_SIZE,      "wrong size",            "spatna velikost")                         \
+  X(OTA_E_FLASH,     "flash write error",     "chyba zapisu")                            \
+  X(OTA_E_SD,        "SD read error",         "chyba SD karty")                          \
+  X(OTA_E_RTP,       "stop RTP session",      "ukonci RTP session")                      \
+  X(OTA_E_POWER,     "connect power",         "pripoj napajeni")                         \
+  X(OTA_E_BUSY,      "busy, try again",       "zaneprazdneno, znovu")                    \
+  X(OTA_E_NO_PREV,   "no previous version",   "neni predchozi")                          \
+  /* --- update progress screen --- */                                                   \
+  X(OTA_DOWNLOADING, "Downloading",           "Stahuji")                                 \
+  X(OTA_FLASHING,    "Installing from SD",    "Instaluji z SD")                          \
+  X(OTA_CHECKING,    "Checking...",           "Hledam...")                               \
+  X(OTA_DONE,        "Done - restarting",     "Hotovo - restart")                        \
+  X(OTA_FAILED,      "Update failed",         "Aktualizace selhala")                     \
+  X(OTA_KEEP_POWER,  "keep the power on",     "nevypinej napajeni")                      \
+  X(FOOT_UPDATE,     "update",                "aktualizace")                             \
   /* --- info screen --- */                                                              \
   X(I_WAIT_CONNECT,  "waiting for Connect",   "ceka na Connect")                         \
   X(I_MEASURED,      "(measured)",            "(mereno)")                                \

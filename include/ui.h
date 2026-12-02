@@ -16,6 +16,9 @@ enum class UiAction : uint8_t {
   SaveSd,            // menu: save the current settings as config.ini
   FormatSd,          // menu: format the SD card and save the settings to it
   SettingsChanged,   // menu: a setting changed (store to NVS, apply)
+  OtaCheck,          // update menu: check GitHub now
+  OtaInstall,        // update menu: install the available version
+  OtaRollback,       // update menu: back to the previous version
 };
 
 // Display init + splash screen (stays until uiSplashDone()).
