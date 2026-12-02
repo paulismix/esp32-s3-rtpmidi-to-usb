@@ -1,5 +1,14 @@
 # Changelog
 
+## v3.1 — 2026-12-02
+- **Power profile** `power_profile = auto | battery | performance` (menu *Power mode*), default `auto`:
+  with external power (USB device connected or charging) the board switches to **performance
+  mode** – Wi-Fi power save off (faster, steadier switching) and transmit power
+  `tx_power_powered` (default 12 dBm). 10 s after the power is gone it returns to battery mode
+  (`wifi_sleep`, `tx_power`). Info shows the source and the active mode, the log `[PWR] …`.
+- CPU clock fixed at **160 MHz** (was 80 MHz); the `cpu_mhz` key is ignored.
+- Info: uptime moved to the boot line, the debug destination is shown only in the menu.
+
 ## v3.0 — 2026-12-02
 - **GUI languages English / Czech**: menu item *Language*, `language = en | cz` in `config.ini`.
   The whole GUI follows it, incl. full-screen alerts, messages and error states (also alerts that

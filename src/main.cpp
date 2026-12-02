@@ -533,6 +533,42 @@ static void manualStep(int dir) {
 }
 
 // ============================================================
+//  Power mode
+//  Performance (external power): Wi-Fi power save off + tx_power_powered.
+//  Battery: wifi_sleep + tx_power. The Zoom only works with 5 V on VBUS from the powered
+//  OTG adapter, so "USB device present or charging" = external power (the board has no
+//  VBUS sense pin, and the charge pin goes off when the battery is full).
+// ============================================================
+static void applyWifiPower() {
+  float dbm = app.perfMode ? settings.txPowerPoweredDbm : settings.txPowerDbm;
+  WiFi.setTxPower((wifi_power_t)(int)(dbm * 4));
+  WiFi.setSleep(app.perfMode ? WIFI_PS_NONE :
+                settings.wifiSleep == 0 ? WIFI_PS_NONE :
+                settings.wifiSleep == 1 ? WIFI_PS_MIN_MODEM : WIFI_PS_MAX_MODEM);
+}
+
+static void powerTask(bool force = false) {
+  static uint32_t noPowerSinceMs = 0;
+  uint32_t now = millis();
+  app.extPower = app.charging || app.usb != UsbState::None;
+  bool want;
+  if (settings.powerProfile == PWR_PERFORMANCE)  want = true;
+  else if (settings.powerProfile == PWR_BATTERY) want = false;
+  else if (app.extPower) { want = true; noPowerSinceMs = 0; }
+  else {
+    if (!noPowerSinceMs) noPowerSinceMs = now ? now : 1;
+    want = app.perfMode && now - noPowerSinceMs < POWER_LOSS_DELAY_MS;   // keep it a while
+  }
+  if (want == app.perfMode && !force) return;
+  app.perfMode = want;
+  applyWifiPower();
+  if (want) logf("[PWR] %s -> performance: Wi-Fi power save off, %.1f dBm",
+                 app.extPower ? "external power" : "profile", settings.txPowerPoweredDbm);
+  else      logf("[PWR] %s -> battery mode: wifi_sleep %u, %.1f dBm",
+                 app.extPower ? "profile" : "no external power", settings.wifiSleep, settings.txPowerDbm);
+}
+
+// ============================================================
 //  Wi-Fi (no restart on loss – manual switching must keep working)
 // ============================================================
 static void wifiBegin(bool second) {
@@ -544,7 +580,7 @@ static void wifiBegin(bool second) {
   app.wifi = WifiState::Connecting;
   WiFi.disconnect(false, false);
   WiFi.begin(ssid, pass);
-  WiFi.setTxPower((wifi_power_t)(int)(settings.txPowerDbm * 4));
+  applyWifiPower();
   logf("[WiFi] Connecting \"%s\" ...", ssid);
 }
 
@@ -565,8 +601,7 @@ static void onWifiUp() {
   uiAlertClear(Alert::Wifi);
   app.wifi = WifiState::Connected;
   app.ip = (uint32_t)WiFi.localIP();
-  WiFi.setSleep(settings.wifiSleep == 0 ? WIFI_PS_NONE :
-                settings.wifiSleep == 1 ? WIFI_PS_MIN_MODEM : WIFI_PS_MAX_MODEM);
+  applyWifiPower();
   logf("[WiFi] OK \"%s\"  IP %s  RSSI %d", app.ssid, WiFi.localIP().toString().c_str(), WiFi.RSSI());
 
   static bool mdnsStarted = false;
@@ -746,7 +781,7 @@ void setup() {
   SdSync sync = settingsSyncFromSD();
   app.sdPresent = sdMounted();
   app.sdStatus = sdSyncStr(sync);
-  setCpuFrequencyMhz(settings.cpuMhz);
+  setCpuFrequencyMhz(CPU_MHZ);    // fixed, never switched at runtime
 
   updateBattery(true);
   uiBegin();                     // splash (from SD /splash.png or the embedded one)
@@ -790,6 +825,7 @@ void loop() {
   inviteTask();
   usbTask();
   updateBattery();
+  powerTask();
   updateEta();
   beepTask();
   boardAudioTask();
@@ -815,7 +851,7 @@ void loop() {
     case UiAction::ReloadSd:        reloadSd(); break;
     case UiAction::SaveSd:          saveSd(); break;
     case UiAction::FormatSd:        formatSd(); break;
-    case UiAction::SettingsChanged: settingsSave(); applyDebug(); break;
+    case UiAction::SettingsChanged: settingsSave(); applyDebug(); powerTask(true); break;
     default: break;
   }
   uiLoop();

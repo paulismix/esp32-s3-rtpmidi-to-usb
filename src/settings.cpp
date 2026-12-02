@@ -49,11 +49,15 @@ static void setDefaults(Settings& s) {
   s.logUdpPort   = LOG_UDP_PORT;
   s.batteryLogS  = BATTERY_LOG_S;
   s.language     = GUI_LANGUAGE;
+  s.powerProfile = POWER_PROFILE;
+  s.txPowerPoweredDbm = WIFI_TX_DBM_POWERED;
 }
 
 // Value ranges, so that a bad value in config.ini cannot break anything
 static void sanitize(Settings& s) {
   s.txPowerDbm  = constrain(s.txPowerDbm, 2.0f, 20.0f);
+  if (!(s.txPowerPoweredDbm >= 2.0f && s.txPowerPoweredDbm <= 20.0f)) s.txPowerPoweredDbm = WIFI_TX_DBM_POWERED;
+  if (s.powerProfile > PWR_PERFORMANCE) s.powerProfile = POWER_PROFILE;
   if (s.wifiSleep > 2) s.wifiSleep = 1;
   if (s.rtpPort == 0) s.rtpPort = 5004;
   if (s.remotePort == 0) s.remotePort = 5004;
@@ -62,7 +66,7 @@ static void sanitize(Settings& s) {
   if (s.patchCount == 0) s.patchCount = 128;
   s.brightness  = constrain(s.brightness, 5, 100);
   if (s.beepVolume > 100) s.beepVolume = 100;
-  if (s.cpuMhz != 80 && s.cpuMhz != 160 && s.cpuMhz != 240) s.cpuMhz = 80;
+  s.cpuMhz = CPU_MHZ;                      // fixed since FW 3.1
   if (s.batteryLogS < 5) s.batteryLogS = 5;
   if (s.debug > DBG_BOTH) s.debug = DBG_OFF;
   if (s.language >= LANG_COUNT) s.language = LANG_EN;
@@ -92,6 +96,10 @@ void settingsBegin() {
       setDefaults(stored);
       p.getBytes("s", &stored, len);
       if (len < offsetof(Settings, language) + sizeof(stored.language)) stored.language = GUI_LANGUAGE;
+      if (len < offsetof(Settings, txPowerPoweredDbm) + sizeof(float)) {   // FW < 3.1
+        stored.powerProfile = POWER_PROFILE;
+        stored.txPowerPoweredDbm = WIFI_TX_DBM_POWERED;
+      }
       settings = stored;
     }
     p.end();
@@ -143,6 +151,18 @@ const char* debugName(uint8_t d) {
 }
 
 const char* languageName(uint8_t l) { return l == LANG_CZ ? "cz" : "en"; }
+
+const char* powerProfileName(uint8_t p) {
+  return p == PWR_BATTERY ? "battery" : p == PWR_PERFORMANCE ? "performance" : "auto";
+}
+
+// power_profile = auto / battery / performance
+static uint8_t parsePowerProfile(String v) {
+  v.toLowerCase();
+  if (v == "battery" || v == "baterie" || v == "1")                       return PWR_BATTERY;
+  if (v == "performance" || v == "perf" || v == "vykon" || v == "výkon" || v == "2") return PWR_PERFORMANCE;
+  return PWR_AUTO;
+}
 
 // ------------------------------------------------------------
 //  config.ini  —  lines "key = value", comments # or ;, [sections] are ignored
@@ -196,7 +216,9 @@ static void applyKey(Settings& s, String key, const String& v) {
   else if (key == "splash_ms")            s.splashMs     = v.toInt();
   else if (key == "beep_volume")          s.beepVolume   = v.toInt();
   else if (key == "language")             s.language     = parseLanguage(v);
-  else if (key == "cpu_mhz")              s.cpuMhz       = v.toInt();
+  else if (key == "cpu_mhz") {}                                   // fixed since FW 3.1 – ignored
+  else if (key == "power_profile")        s.powerProfile = parsePowerProfile(v);
+  else if (key == "tx_power_powered")     s.txPowerPoweredDbm = v.toFloat();
   else if (key == "debug")                s.debug        = parseDebug(v);
   else if (key == "log_udp_port")         s.logUdpPort   = v.toInt();
   else if (key == "battery_log_s")        s.batteryLogS  = v.toInt();
@@ -264,6 +286,7 @@ static String buildIni(const Settings& s) {
   t += "dns = " + ipStr(s.dns) + "\n";
   t += "# Network name of the board (reachable as <hostname>.local on the Mac)\n";
   t += "hostname = " + String(s.hostname) + "\n";
+  t += "# BATTERY MODE (see power_profile below):\n";
   t += "# Wi-Fi transmit power 2-20 dBm. Less = longer battery life, shorter range.\n";
   t += "tx_power = " + String(s.txPowerDbm, 1) + "\n";
   t += "# Wi-Fi power saving:\n";
@@ -325,8 +348,16 @@ static String buildIni(const Settings& s) {
   t += "# ------------------------------------------------------------\n";
   t += "[power]\n";
   t += "# ------------------------------------------------------------\n";
-  t += "# CPU clock in MHz: 80 = longest battery life (enough for switching), 160, 240\n";
-  t += "cpu_mhz = " + String(s.cpuMhz) + "\n\n";
+  t += "# Power profile (can also be changed in the menu):\n";
+  t += "#   auto        = performance mode while externally powered (USB device connected or\n";
+  t += "#                 charging), battery mode otherwise (after 10 s without power)\n";
+  t += "#   battery     = always battery mode (tx_power + wifi_sleep from [wifi])\n";
+  t += "#   performance = always performance mode\n";
+  t += "power_profile = " + String(powerProfileName(s.powerProfile)) + "\n";
+  t += "# Performance mode: Wi-Fi power saving off (fastest switching) and this transmit\n";
+  t += "# power in dBm (2-20)\n";
+  t += "tx_power_powered = " + String(s.txPowerPoweredDbm, 1) + "\n";
+  t += "# The CPU runs at a fixed 160 MHz (the old key cpu_mhz is ignored).\n\n";
 
   t += "# ------------------------------------------------------------\n";
   t += "[debug]\n";

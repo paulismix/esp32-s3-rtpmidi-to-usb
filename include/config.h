@@ -7,7 +7,7 @@
 #pragma once
 #include <Arduino.h>
 
-#define FW_VERSION         "3.0"
+#define FW_VERSION         "3.1"
 
 // ---------- Wi-Fi ----------
 // 2.4 GHz network, board and Mac on the same router/subnet.
@@ -28,10 +28,17 @@
 #endif
 // mDNS name (without .local)
 #define MDNS_NAME          "esp32zoom-ws"
-// Transmit power in dBm (2–20). Less = longer battery life, shorter range.
+// Battery mode: transmit power in dBm (2–20). Less = longer battery life, shorter range.
 #define WIFI_TX_DBM        8.5f
-// 0 = no power save (fastest, ~3× shorter battery life), 1 = modem sleep (+100–300 ms), 2 = max modem sleep
+// Battery mode: 0 = no power save (fastest, ~3× shorter battery life), 1 = modem sleep (+100–300 ms), 2 = max modem sleep
 #define WIFI_SLEEP_MODE    1
+// Performance mode (external power): Wi-Fi power save off + this transmit power
+#define WIFI_TX_DBM_POWERED 12.0f
+// Power profile: 0 = auto (performance on external power, battery mode otherwise),
+//                1 = always battery mode, 2 = always performance
+#define POWER_PROFILE      0
+// Auto: switch to battery mode only after this long without external power (no flapping)
+#define POWER_LOSS_DELAY_MS 10000
 
 // ---------- RTP-MIDI ----------
 // Name shown in macOS Audio MIDI Setup → Network (max 24 characters).
@@ -73,11 +80,11 @@
 // Until a drop has been measured (first ~15 min on battery), the estimate comes from
 // the capacity and average current. Then from the real % drop over the last 30 min.
 #define BATTERY_MAH        1000
-#define EST_CURRENT_MA     50            // average current: 80 MHz, modem sleep, display mostly off
+#define EST_CURRENT_MA     60            // average current: 160 MHz, modem sleep, display mostly off
 
 // ---------- Power ----------
-// 80 MHz = minimum for Wi-Fi. The CPU must not sleep (USB host).
-#define CPU_MHZ            80
+// Fixed CPU clock (not switched at runtime: USB host + Wi-Fi keep running). The CPU must not sleep.
+#define CPU_MHZ            160
 
 // ---------- Log ----------
 // Where the log goes: 0 = off, 1 = SD (/Logs), 2 = UDP (Wi-Fi to the Mac), 3 = both.

@@ -47,6 +47,8 @@ struct AppState {
   int       battPct = -1;
   float     battPctF = -1;        // finer % for the time estimate
   bool      charging = false;
+  bool      extPower = false;     // external power: USB device connected or charging
+  bool      perfMode = false;     // performance mode active (Wi-Fi power save off, higher TX)
   int       battEtaMin = -1;      // remaining time estimate in minutes (-1 = unknown / charging)
   bool      battEtaMeasured = false;   // true = from the measured drop, false = from capacity and current
 

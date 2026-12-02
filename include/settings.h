@@ -45,13 +45,17 @@ struct Settings {
   uint8_t  beepVolume;         // beep on patch/bank/sub change, 0 = off
 
   // --- Power / debugging ---
-  uint16_t cpuMhz;             // 80 / 160 / 240
+  uint16_t cpuMhz;             // unused since FW 3.1 (fixed CPU_MHZ), keeps the NVS layout
   uint8_t  debug;              // where the log goes: DBG_SD | DBG_UDP (0 = off)
   uint16_t logUdpPort;
   uint16_t batteryLogS;
 
   // --- added in FW 3.0 (keep new fields at the end: older NVS blobs are shorter) ---
   uint8_t  language;           // GUI language: LANG_EN / LANG_CZ (lang.h)
+
+  // --- added in FW 3.1 ---
+  uint8_t  powerProfile;       // PWR_AUTO / PWR_BATTERY / PWR_PERFORMANCE
+  float    txPowerPoweredDbm;  // transmit power in performance mode, 2–20 dBm
 };
 
 extern Settings settings;
@@ -60,6 +64,10 @@ extern Settings settings;
 static constexpr uint8_t DBG_OFF = 0, DBG_SD = 1, DBG_UDP = 2, DBG_BOTH = 3;
 // config.ini value: "off" / "sd" / "udp" / "both"
 const char* debugName(uint8_t d);
+// Power profile (settings.powerProfile)
+static constexpr uint8_t PWR_AUTO = 0, PWR_BATTERY = 1, PWR_PERFORMANCE = 2;
+// config.ini value: "auto" / "battery" / "performance"
+const char* powerProfileName(uint8_t p);
 // config.ini value: "en" / "cz"
 const char* languageName(uint8_t l);
 

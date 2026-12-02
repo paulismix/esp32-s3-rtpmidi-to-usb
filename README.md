@@ -27,7 +27,7 @@ Board (PlatformIO environment `waveshare154`):
 |-------|---------|--------------------|
 | Waveshare ESP32-S3-(Touch-)LCD-1.54 (WAV813), ESP32-S3R8, 16 MB | 1000 mAh | ~16–24 h |
 
-\* Estimate only (80 MHz + modem sleep), not a measurement. Measure the real runtime as described in chapter 6.
+\* Estimate only (battery mode: 160 MHz + modem sleep), not a measurement. Measure the real runtime as described in chapter 6.
 
 ---
 
@@ -105,8 +105,8 @@ optionally `sd/splash.png`) to the **root** of a FAT32 card.
 | `ssid2`, `password2` | backup network (e.g. a hotspot at a gig); after 15 s without a connection the networks alternate |
 | `static_ip`, `gateway`, `subnet`, `dns` | static IP = faster connection (empty = DHCP) |
 | `hostname` | mDNS name (default `esp32zoom-ws`) |
-| `tx_power` | transmit power 2–20 dBm (default 8.5) |
-| `wifi_sleep` | 0 = no power save, 1 = modem sleep (+100–300 ms), 2 = max modem sleep |
+| `tx_power` | battery mode: transmit power 2–20 dBm (default 8.5) |
+| `wifi_sleep` | battery mode: 0 = no power save, 1 = modem sleep (+100–300 ms), 2 = max modem sleep |
 | `session_name`, `rtp_port` | name and port of the RTP-MIDI session (Audio MIDI Setup) |
 | `remote_ip`, `remote_port` | **where to connect**: IP of the Mac, the board invites it (every 20 s until connected). Empty = wait for Connect from the Mac |
 | `zoom_channel` | MIDI channel for the Zoom (1–16) |
@@ -118,7 +118,8 @@ optionally `sd/splash.png`) to the **root** of a FAT32 card.
 | `wake_on_alert` | light up the display when the Zoom / Ableton / Wi-Fi is lost and on low battery |
 | `splash_ms` | how long the splash is shown |
 | `beep_volume` | one beep on every patch / bank / sub change, volume 0–100 (default 50, 0 = off) |
-| `cpu_mhz` | 80 (longest runtime) / 160 / 240 |
+| `power_profile` | `auto` (default) = performance mode on external power, battery mode otherwise; `battery`; `performance` (chapter 6) |
+| `tx_power_powered` | performance mode: transmit power 2–20 dBm (default 12) |
 | `debug` | where the log goes: `off` (default) / `sd` (`/Logs`) / `udp` (Wi-Fi to the Mac) / `both` |
 | `log_udp_port`, `battery_log_s` | UDP log port (default 5010; not 5004/5005 = RTP-MIDI ports), battery log interval |
 
@@ -193,8 +194,17 @@ Settings stored in flash (NVS) are kept by both variants.
 
 ## 6. Battery mode and runtime measurement
 
-The firmware sets: CPU **80 MHz** (the CPU does not sleep because of the USB host), Wi-Fi **modem
-sleep**, TX **8.5 dBm**, **BLE off**, display off (backlight GPIO46 LOW + ST7789 sleep), speaker off
+**Power profile** (`power_profile`, menu *Power mode*):
+
+| Mode | Wi-Fi power save | TX power | When (`auto`) |
+|------|------------------|----------|---------------|
+| **performance** | off (fastest switching) | `tx_power_powered` (12 dBm) | external power: a USB device is connected or the battery is charging |
+| **battery** | `wifi_sleep` (modem sleep) | `tx_power` (8.5 dBm) | 10 s after the external power is gone |
+
+The board has no VBUS sense pin, but the Zoom only works with 5 V from the powered OTG adapter, so
+"USB device connected" means external power. Info shows e.g. `Power: USB 5V -> performance`, the log
+`[PWR] …`. The CPU runs at a fixed **160 MHz** (not switched at runtime; it does not sleep because
+of the USB host). Further: **BLE off**, display off (backlight GPIO46 LOW + ST7789 sleep), speaker off
 (ES8311 not initialised, NS4150B `PA_CTRL` = LOW).
 
 **Log:** selected with `debug` (`off` / `sd` / `udp` / `both`, default `off`) or in the menu
@@ -217,7 +227,7 @@ it run flat and read the last line.
 
 ### Tips for a long gig
 - The display is the biggest consumer. Keep `display_timeout` short (15–30 s) and `brightness` 40–60 %.
-- `cpu_mhz = 80`, `wifi_sleep = 1`, `tx_power` as low as possible with RSSI better than −70 dBm (see Info).
+- `wifi_sleep = 1`, `tx_power` as low as possible with RSSI better than −70 dBm (see Info).
 - Static IP + `remote_ip` = fast connection without a manual Connect.
 - Ableton: **Sync = Off** (no MIDI Clock), otherwise Wi-Fi never sleeps.
 - `wake_on_alert = 1`: the display lights up when the Zoom, Ableton or Wi-Fi is lost, and at 10 % and 5 % battery.
@@ -337,7 +347,7 @@ Sub (CC32) and Pgm (PC) the same way as Ableton.
 | USB HOST row: `no MIDI` / `no OUT` / `claim err` | The Zoom enumerated, but its MIDI interface cannot be used. Send the log line `[USB] MIDI: …`. |
 | Buttons change the number but the Zoom does not switch | Is the **OUT** LED blinking? No → see the USB HOST row. Yes → check `zoom_channel` and the bank mapping (chapter 7). |
 | A different patch is selected | Channel `zoom_channel`, bank mapping (chapter 7). |
-| Switching delay | Modem sleep adds ~100–300 ms. `wifi_sleep = 0` = faster but ~3× shorter runtime. |
+| Switching delay | On battery, modem sleep adds ~100–300 ms. With external power (`power_profile = auto`) power save is off. `wifi_sleep = 0` = faster on battery too, but ~3× shorter runtime. |
 | A `config.ini` change has no effect | The card is read only at boot (or Menu → Load config.ini). Info → "SD:" shows the result. FAT32 card, file in the root. |
 | The board does not connect to the Mac | `remote_ip` must be the IP of the Mac, the session must be enabled and allow "Anyone". |
 | The display shows nothing | It turned off after `display_timeout` → press any button. |

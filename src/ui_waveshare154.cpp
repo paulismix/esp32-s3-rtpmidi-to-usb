@@ -434,7 +434,7 @@ static void drawMain(bool force) {
 static const uint16_t TIMEOUTS[] = {15, 30, 60, 120, 300, 600, 0};
 static const uint8_t  BRIGHT[]   = {20, 40, 60, 80, 100};
 // Dangerous items (format, power off) are below the line, under "Back"
-enum MenuItem { M_TIMEOUT, M_BRIGHT, M_BUTTONS, M_ALERT, M_BEEP, M_DEBUG, M_LANG, M_SAVE, M_RELOAD,
+enum MenuItem { M_TIMEOUT, M_BRIGHT, M_BUTTONS, M_ALERT, M_BEEP, M_DEBUG, M_LANG, M_POWER, M_SAVE, M_RELOAD,
                 M_INFO, M_BACK, M_FORMAT, M_OFF, M_COUNT };
 static constexpr int MENU_SEPARATOR = M_FORMAT;   // line above this item
 static const uint8_t BEEP_LEVELS[] = {0, 25, 50, 75, 100};
@@ -461,6 +461,10 @@ static void menuValue(int i, char* v, size_t n) {
       snprintf(v, n, "%s%s", debugLabel(), (settings.debug & DBG_SD) && !app.sdPresent ? tr(Str::V_NO_SD) : "");
       break;
     case M_LANG:    strlcpy(v, tr(Str::V_LANG_NAME), n); break;
+    case M_POWER:
+      strlcpy(v, tr(settings.powerProfile == PWR_BATTERY ? Str::V_BATTERY :
+                    settings.powerProfile == PWR_PERFORMANCE ? Str::V_PERF : Str::V_AUTO), n);
+      break;
     case M_FORMAT:  if (formatArmed()) strlcpy(v, tr(Str::V_PWR_AGAIN), n); break;
     default: break;
   }
@@ -468,7 +472,7 @@ static void menuValue(int i, char* v, size_t n) {
 
 static const Str MENU_LABEL[M_COUNT] = {
   Str::M_TIMEOUT, Str::M_BRIGHT, Str::M_BUTTONS, Str::M_ALERT, Str::M_BEEP, Str::M_DEBUG,
-  Str::M_LANG, Str::M_SAVE, Str::M_RELOAD, Str::M_INFO, Str::M_BACK,
+  Str::M_LANG, Str::M_POWER, Str::M_SAVE, Str::M_RELOAD, Str::M_INFO, Str::M_BACK,
   Str::M_FORMAT, Str::M_OFF,
 };
 
@@ -544,9 +548,11 @@ static void drawInfo() {
   if (app.charging) snprintf(l[n++], 44, "Bat: %.2f V %d%% %s", app.battV, app.battPct, tr(Str::CHARGING));
   else snprintf(l[n++], 44, "Bat: %.2f V %d%% %s %s", app.battV, app.battPct, eta,
                 tr(app.battEtaMeasured ? Str::I_MEASURED : Str::I_ESTIMATE));
-  snprintf(l[n++], 44, "%s: %s  CPU %lu MHz", tr(Str::I_UPTIME), up, (unsigned long)getCpuFrequencyMhz());
+  snprintf(l[n++], 44, "%s: %s -> %s", tr(Str::I_POWER), tr(app.extPower ? Str::I_EXT : Str::V_BATTERY),
+           tr(app.perfMode ? Str::V_PERF : Str::V_BATTERY));
   snprintf(l[n++], 44, "SD: %s", tr(app.sdStatus));
-  snprintf(l[n++], 44, "Boot #%lu  debug %s", (unsigned long)app.bootNo, debugLabel());
+  snprintf(l[n++], 44, "#%lu  %s %s  %luMHz", (unsigned long)app.bootNo, tr(Str::I_UPTIME), up,
+           (unsigned long)getCpuFrequencyMhz());
   char aud[24];
   fmtAudio(aud, sizeof(aud));
   snprintf(l[n++], 44, "%s %u%%: %s", tr(Str::I_BEEP), settings.beepVolume, aud);
@@ -884,6 +890,7 @@ UiAction uiButton(BoardButton b) {
         }
         case M_DEBUG:   settings.debug = (settings.debug + 1) % 4; menuChanged = true; break;   // off → SD → UDP → SD+UDP
         case M_LANG:    settings.language = (settings.language + 1) % LANG_COUNT; menuChanged = true; break;
+        case M_POWER:   settings.powerProfile = (settings.powerProfile + 1) % 3; menuChanged = true; break;   // auto → battery → performance
         case M_SAVE:    uiMessage(Str::MSG_CONFIG, Str::MSG_SAVING); return UiAction::SaveSd;
         case M_RELOAD:  uiMessage(Str::MSG_CONFIG, Str::MSG_LOADING); return UiAction::ReloadSd;
         case M_FORMAT:
@@ -895,8 +902,8 @@ UiAction uiButton(BoardButton b) {
         case M_OFF:     return UiAction::PowerOff;
         case M_BACK:    showMain(); return UiAction::None;
       }
-      // debug / language → main.cpp stores it and applies it right away
-      return menuSel == M_DEBUG || menuSel == M_LANG ? UiAction::SettingsChanged : UiAction::None;
+      // debug / language / power → main.cpp stores it and applies it right away
+      return menuSel == M_DEBUG || menuSel == M_LANG || menuSel == M_POWER ? UiAction::SettingsChanged : UiAction::None;
     }
 
     case Screen::Message:

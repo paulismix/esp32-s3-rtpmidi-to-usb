@@ -41,6 +41,7 @@ enum Lang : uint8_t { LANG_EN = 0, LANG_CZ = 1, LANG_COUNT };
   X(M_BEEP,          "Beep",                  "Pipnuti")                                 \
   X(M_DEBUG,         "Debug log",             "Debug log")                               \
   X(M_LANG,          "Language",              "Jazyk")                                   \
+  X(M_POWER,         "Power mode",            "Napajeni")                                \
   X(M_SAVE,          "Save config to SD",     "Ulozit config na SD")                     \
   X(M_RELOAD,        "Load config.ini",       "Nacist config.ini")                       \
   X(M_INFO,          "Info",                  "Info")                                    \
@@ -56,11 +57,16 @@ enum Lang : uint8_t { LANG_EN = 0, LANG_CZ = 1, LANG_COUNT };
   X(V_NO_SD,         " (no SD)",              " (bez SD)")                               \
   X(V_PWR_AGAIN,     "PWR again!",            "znovu PWR!")                              \
   X(V_LANG_NAME,     "English",               "Cestina")                                 \
+  X(V_AUTO,          "auto",                  "auto")                                    \
+  X(V_BATTERY,       "battery",               "baterie")                                 \
+  X(V_PERF,          "performance",           "vykon")                                   \
   /* --- info screen --- */                                                              \
   X(I_WAIT_CONNECT,  "waiting for Connect",   "ceka na Connect")                         \
   X(I_MEASURED,      "(measured)",            "(mereno)")                                \
   X(I_ESTIMATE,      "(estimate)",            "(odhad)")                                 \
   X(I_UPTIME,        "Uptime",                "Bezi")                                    \
+  X(I_POWER,         "Power",                 "Napajeni")                                \
+  X(I_EXT,           "USB 5V",                "USB 5V")                                  \
   X(I_BEEP,          "Beep",                  "Pip")                                     \
   /* --- audio status --- */                                                             \
   X(AUD_NONE,        "-",                     "-")                                       \
