@@ -315,7 +315,7 @@ from the capacity and the average current (`BATTERY_MAH`, `EST_CURRENT_MA` in `c
 "(estimate)" or "(measured)", the log `BATT … eta=… min`.
 
 After start a **splash** is shown (`/splash.png` from SD, otherwise the embedded `splash.png`,
-240×240 PNG), then the main screen, which turns off after `display_timeout`.
+240×240 PNG) with `www.theshifters.cz  vX.Y.Z` at the bottom, then the main screen, which turns off after `display_timeout`.
 
 **Menu** (PWR short, scrolls): Display off (15 s … 10 min / never), Brightness, Buttons −/+
 (patch / wake only), Alerts, Beep (off / 25 / 50 / 75 / 100 %, plays a sample), Debug log

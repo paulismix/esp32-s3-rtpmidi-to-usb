@@ -774,8 +774,8 @@ static void drawSplash() {
   if (!ok) lcd.drawPng(splash_png_start, splash_png_end - splash_png_start, 0, 0, 240, 240);
   lcd.setFont(&fonts::Font2);
   lcd.setTextColor(0x8C71, TFT_BLACK);
-  char v[32];
-  snprintf(v, sizeof(v), "rtpmidi-to-usb  v%s", FW_VERSION);
+  char v[48];
+  snprintf(v, sizeof(v), "%s  v%s", SPLASH_TEXT, FW_VERSION);
   lcd.drawString(v, 120 - lcd.textWidth(v) / 2, 220);
 }
 

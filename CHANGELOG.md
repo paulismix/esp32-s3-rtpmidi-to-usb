@@ -1,5 +1,8 @@
 # Changelog
 
+## v3.2.1 — 2026-12-02
+- Splash screen: the bottom line shows `www.theshifters.cz` and the firmware version.
+
 ## v3.2 — 2026-12-02
 - **Firmware update over Wi-Fi from GitHub.** Menu → *Update*: *Check now*, *Install*,
   *Previous version*, *Auto check* (`ota = off | notify | auto`, default `notify`). A new version

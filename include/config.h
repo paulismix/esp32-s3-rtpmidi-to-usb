@@ -8,7 +8,7 @@
 #include <Arduino.h>
 
 #ifndef FW_VERSION                       // test builds: -DFW_VERSION=\"x.y.z\"
-#define FW_VERSION         "3.2"
+#define FW_VERSION         "3.2.1"
 #endif
 
 // ---------- Wi-Fi ----------
@@ -68,6 +68,7 @@
 #define DISPLAY_BRIGHTNESS 60            // %
 #define WAKE_ON_ALERT      1             // turn on for Zoom/Ableton/Wi-Fi loss and low battery
 #define SPLASH_MS          1500
+#define SPLASH_TEXT        "www.theshifters.cz"   // bottom line of the splash, followed by the version
 // Green full-screen "ALL CONNECTED" when Wi-Fi + RTP-MIDI + USB HOST are all OK (closes by itself)
 #define READY_SCREEN_MS    10000
 // GUI language: 0 = English, 1 = Czech (lang.h)
